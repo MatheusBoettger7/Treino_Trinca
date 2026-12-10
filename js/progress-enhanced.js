@@ -30,38 +30,59 @@
   }
 
   function chart(){
-    const ms=Array.isArray(data?.metrics)?data.metrics.filter(m=>(m.profile||'masculino')===profile).slice(-12):[];
+    const ms=metricsForProfile().slice().sort((a,b)=>new Date(a.date)-new Date(b.date));
     if(!ms.length)return '<div class="empty">Registre peso e cintura para visualizar o gráfico.</div>';
 
-    const weights=ms.map(m=>num(m.weight)).filter(Boolean);
-    const waists=ms.map(m=>num(m.waist)).filter(Boolean);
-    const wMin=weights.length?Math.min(...weights):0;
-    const wMax=weights.length?Math.max(...weights):1;
-    const cMin=waists.length?Math.min(...waists):0;
-    const cMax=waists.length?Math.max(...waists):1;
-
-    const path=(key,min,max)=>{
-      const range=max-min||1;
-      return ms.map((m,i)=>{
-        const v=num(m[key]);
-        if(!v)return '';
-        const x=10+i*(280/Math.max(ms.length-1,1));
-        const y=130-((v-min)/range)*105;
-        return `${i?'L':'M'} ${x} ${y}`;
-      }).filter(Boolean).join(' ');
+    const validWeight=ms.filter(m=>num(m.weight)>0);
+    const validWaist=ms.filter(m=>num(m.waist)>0);
+    const fmtDate=value=>new Date(value).toLocaleDateString('pt-BR',{day:'2-digit',month:'2-digit'});
+    const chartLine=(series,key,title,unit,color)=>{
+      const points=series.slice(-8).map((m,i)=>({value:num(m[key]),date:m.date,label:fmtDate(m.date)})).filter(p=>p.value>0);
+      if(!points.length)return '';
+      const w=340,h=156,left=26,right=18,top=28,bottom=30;
+      const values=points.map(p=>p.value),min=Math.min(...values),max=Math.max(...values);
+      const pad=Math.max((max-min)*0.22,Math.max(max*0.025,0.5));
+      const low=min-pad,high=max+pad,range=high-low||1;
+      const xAt=i=>points.length===1?(w-left-right)/2+left:left+i*((w-left-right)/Math.max(points.length-1,1));
+      const yAt=v=>top+(high-v)/range*(h-top-bottom);
+      const path=points.map((p,i)=>`${i?'L':'M'} ${xAt(i).toFixed(1)} ${yAt(p.value).toFixed(1)}`).join(' ');
+      return `<section class="body-metric-chart">
+        <div class="body-metric-chart-head"><b>${title}</b><strong>${points[points.length-1].value.toLocaleString('pt-BR',{maximumFractionDigits:1})} ${unit}</strong></div>
+        <svg class="body-metric-svg" viewBox="0 0 ${w} ${h}" role="img" aria-label="Evolução de ${title.toLowerCase()}">
+          <line x1="${left}" y1="${top}" x2="${w-right}" y2="${top}" class="body-chart-grid"/>
+          <line x1="${left}" y1="${(top+h-bottom)/2}" x2="${w-right}" y2="${(top+h-bottom)/2}" class="body-chart-grid"/>
+          <line x1="${left}" y1="${h-bottom}" x2="${w-right}" y2="${h-bottom}" class="body-chart-grid"/>
+          <path d="${path}" fill="none" stroke="${color}" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+          ${points.map((p,i)=>`<circle cx="${xAt(i)}" cy="${yAt(p.value)}" r="4" fill="${color}"/><text x="${xAt(i)}" y="${Math.max(13,yAt(p.value)-10)}" text-anchor="middle" class="body-chart-value">${p.value.toLocaleString('pt-BR',{maximumFractionDigits:1})}</text><text x="${xAt(i)}" y="${h-9}" text-anchor="middle" class="body-chart-date">${p.label}</text>`).join('')}
+        </svg>
+        <div class="body-chart-caption">Últimas ${points.length} medições · ${unit}</div>
+      </section>`;
     };
-
+    const history=ms.slice().reverse().slice(0,12);
+    const delta=(current,previous,unit)=>{
+      const a=num(current),b=num(previous);
+      if(!a||!b)return '<span class="body-metric-neutral">—</span>';
+      const diff=Math.round((a-b)*10)/10;
+      if(!diff)return `<span class="body-metric-neutral">0 ${unit}</span>`;
+      const sign=diff>0?'+':'';
+      return `<span class="${diff<0?'body-metric-down':'body-metric-up'}">${sign}${diff.toLocaleString('pt-BR',{maximumFractionDigits:1})} ${unit}</span>`;
+    };
+    const rows=history.map((m,index)=>{
+      const previous=history[index+1];
+      return `<div class="body-history-row">
+        <div class="body-history-date">${new Date(m.date).toLocaleDateString('pt-BR')}</div>
+        <div><span class="body-history-label">Peso</span><b>${num(m.weight)?num(m.weight).toLocaleString('pt-BR',{maximumFractionDigits:1})+' kg':'—'}</b><small>${delta(m.weight,previous?.weight,'kg')}</small></div>
+        <div><span class="body-history-label">Cintura</span><b>${num(m.waist)?num(m.waist).toLocaleString('pt-BR',{maximumFractionDigits:1})+' cm':'—'}</b><small>${delta(m.waist,previous?.waist,'cm')}</small></div>
+      </div>`;
+    }).join('');
     const last=ms[ms.length-1]||{};
-    return `<svg class="chart" viewBox="0 0 300 150" role="img" aria-label="Gráfico de evolução">
-      <line x1="10" y1="130" x2="290" y2="130" stroke="#334155"/>
-      <path d="${weights.length?path('weight',wMin,wMax):''}" fill="none" stroke="#60a5fa" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
-      <path d="${waists.length?path('waist',cMin,cMax):''}" fill="none" stroke="#f59e0b" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
-    </svg>
-    <div class="legend">
-      <span><i class="dot" style="background:#60a5fa"></i>Peso</span>
-      <span><i class="dot" style="background:#f59e0b"></i>Cintura</span>
-      <span>Último: ${last.weight||'—'} kg · ${last.waist||'—'} cm</span>
-    </div>`;
+    return `<div class="body-metric-charts">${chartLine(validWeight,'weight','Peso','kg','#60a5fa')}${chartLine(validWaist,'waist','Cintura','cm','#f59e0b')}</div>
+      <div class="body-history">
+        <div class="body-history-heading"><b>Histórico de medidas</b><span class="muted small">Mais recente primeiro</span></div>
+        ${rows}
+        ${ms.length>12?'<div class="muted small body-history-note">Exibindo as 12 medições mais recentes. O restante continua salvo no histórico.</div>':''}
+      </div>
+      <div class="legend"><span><i class="dot" style="background:#60a5fa"></i>Peso</span><span><i class="dot" style="background:#f59e0b"></i>Cintura</span><span>Último: ${last.weight||'—'} kg · ${last.waist||'—'} cm</span></div>`;
   }
 
   function allExercises(){
